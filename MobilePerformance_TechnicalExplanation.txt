@@ -1,0 +1,56 @@
+1. How you approached the optimization
+The optimization was approached methodically by first establishing a performance baseline. Before modifying any code or scene elements, I ran the original scene while monitoring the Game View Stats window and the Unity Profiler. By isolating the data, I identified that the scene suffered from severe rendering overhead (excessive batches) and massive CPU spikes related to garbage collection and heavy logic loops. I applied structural scene fixes first, re-measured to isolate the GPU improvements, and then refactored the scripts to solve the CPU bottlenecks.
+
+2. What tools you used for it and how you used them
+
+- Game View Stats: Used to monitor the total number of Batches and observe the immediate impact of rendering optimizations.
+
+- Unity Profiler (CPU Usage): Used the Hierarchy view sorted by 'GC Alloc' to detect memory leaks and string allocations per frame. Sorted by 'Time ms' to identify the heaviest logic loops. I also isolated the 'Scripts' and 'GarbageCollector' graphs to locate periodic performance spikes after optimizing the logs.
+
+- Frame Debugger: Used to step through the draw calls and visualize why the UI was causing performance drops.
+
+3. The scene is CPU or GPU bound
+The unoptimized scene was bottlenecked by both, but heavily CPU bound. The dual cameras generated unnecessary rendering overhead (GPU), but the main thread was completely saturated by nested mathematical loops and massive memory allocations every single frame (CPU).
+
+4. Identified Problems, Locations, and Optimizations
+
+- Problem A: Double Camera Rendering (Rendering / GPU)
+
+	Location: Scene Hierarchy (Main Camera and Main Camera (1)).
+
+	Optimization: Deactivated the duplicate camera. Rendering the scene twice was doubling the draw calls.
+
+	Result: Batches dropped from 372 to 188.
+
+- Problem B: UI Canvas Rebuild (CPU / Rendering)
+
+	Location: Scene Hierarchy (Single Canvas containing static buttons and dynamic Timer Text).
+
+	Optimization: Separated the UI into two different Canvases. Unity rebuilds the entire Canvas mesh when any element changes; placing the timer (which updates every frame) in its own Canvas prevents the buttons from being recalculated.
+
+- Problem C: String Allocation Garbage (CPU / Memory)
+
+	Location: UnoptimizedTimerText.cs (Update method).
+
+	Optimization: Replaced the string interpolation ($"Time: {elapsedTime}") with a StringBuilder to format the text. This prevents the constant generation of disposable string objects that trigger the Garbage Collector.
+
+	Result: Reduced GC Alloc overhead for the timer.
+
+- Problem D: Heavy Distance Calculation Loop & Excessive Logging (CPU)
+
+	Location: UnoptimizedDistanceCube.cs and UnoptimizedDistanceCubeSpawner.cs.
+
+	Optimization: 
+		1. Centralized the logic into the Spawner to act as a Manager, deleting the individual scripts attached to the cubes.
+		2. Adjusted the nested loop from j = 0 to j = i + 1 to prevent calculating inverse distances twice and also calculating with itself, reducing the calculations from 2500 to 1225.
+		3. Implemented a Log Batching system using a StringBuilder and a timer, firing the Debug.LogWarning only once per log interval instead of spamming 2450 lines every frame.
+
+	Result: Execution time dropped from ~250.69 ms per frame to ~2.11 ms once per log interval. GC Alloc dropped from 3.3 MB per frame to 217 KB once per log interval. Normal frames now take ~0 ms to process.
+
+5. Final comparison between the unoptimized scene and the optimized one
+
+· Batches: 372 -> 188
+
+· Distance calculation Time (ms): ~250.69 ms (every frame) -> ~2.11 ms (once per log interval)
+
+· Distance calculation GC Alloc: 3.3 MB (every frame) -> 217.0 KB (once per log interval)
